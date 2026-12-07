@@ -269,6 +269,15 @@ function wordRecognizeItem(lesson, lessons, word) {
 
 /* 出一整张卷子。三种题型各自成段：孩子一段里做的是同一件事，
    不用每道题都重新适应玩法，最后一段才是最费劲的短文。 */
+/* 一张卷子里，几成名额留给「错过的字」。
+   剩下的优先给还没考过的新字。
+
+   原来是纯按权重抽：错过的多考、认得的少考，听上去对，可结果是来回
+   在同一批字上打转 —— 一张卷子只有十个字的名额，孩子做了一张，老师
+   那边就永远只看得到那十个字，覆盖率卡在 4%，别的 230 个字会不会
+   根本不知道。所以改成配额：两成复习错题，八成去铺没碰过的字。 */
+const WEAK_SHARE = 0.2;
+
 export function makeQuiz(curriculum, block, bank, stats) {
   if (!curriculum) return [];
   const lessons = lessonsOfBlock(curriculum, block);
@@ -276,24 +285,79 @@ export function makeQuiz(curriculum, block, bank, stats) {
   const pool = taughtChars(curriculum, blockRange(block).to);
   const bankOf = (no) => (bank && bank[no]) || {};
 
+  /* 每课两个单字名额（听字音 + 填空） */
+  const slots = lessons.length * 2;
+  const isWeak = (h) => !!(stats && stats[h] && (stats[h].w || 0) > 0 && weightOf(stats, h) > 1);
+  const isFresh = (h) => !stats || !stats[h];
+
+  /* 先在这五课里挑出最该再考的那两个错字，钉在它们自己那一课上。
+     不这么做的话，名额会被排在前面的课先抢光。 */
+  const weakQuota = Math.max(1, Math.round(slots * WEAK_SHARE));
+  const mustAsk = new Set(
+    lessons
+      .flatMap((l) => (l.chars || []).map((c) => c.hanzi))
+      .filter(isWeak)
+      .sort((a, b) => weightOf(stats, b) - weightOf(stats, a))
+      .slice(0, weakQuota)
+  );
+
+  /* 从候选里挑一个，按这个先后顺序：
+       1. 这轮欠的错字（配额之内）
+       2. 还没考过的新字 —— 大头在这儿
+       3. 考过且对过的字 —— 填空挖不到新字时的回退
+       4. 配额之外的错字 —— 最后才动
+     第 3 步必须排在第 4 步前面：不然兜底那一下按权重抽，又把错字抽回来，
+     实测错字占到 37%，配额就形同虚设了。 */
+  const choose = (cands, used) => {
+    const left = (cands || []).filter((h) => h && !used.has(h));
+    if (!left.length) return null;
+    const owed = left.filter((h) => mustAsk.has(h));
+    if (owed.length) { mustAsk.delete(owed[0]); return owed[0]; }
+    const fresh = left.filter(isFresh);
+    if (fresh.length) return shuffled(fresh)[0];
+    const seenOk = left.filter((h) => !isFresh(h) && !isWeak(h));
+    if (seenOk.length) return shuffled(seenOk)[0];
+    return pickWeighted(left, (h) => weightOf(stats, h));
+  };
+
+  /* 到这个小测范围为止，学过的所有句子 —— 填空题的句子库 */
+  const upTo = blockRange(block).to;
+  const taughtSentences = (curriculum.lessons || [])
+    .filter((x) => x.lesson_no <= upTo && x.sentence)
+    .map((x) => x.sentence);
+
   const recog = [], cloze = [], read = [];
   const usedPassages = new Set();
   lessons.forEach((l) => {
     const mine = bankOf(l.lesson_no);
+    const own = (l.chars || []).map((c) => c.hanzi);
+    /* 填空只能挖句子里出现过的本课字。只用本课那一句的话，一课才五六个
+       字挖得动，两三张卷子就挖完了，后面只能回头重复 —— 所以把学过的
+       句子都算进来：挖的仍然是本课的字，只是借别的课的句子做载体。
+       那些句子里的字孩子全都学过，不会撞见生字。 */
+    const sentences = [l.sentence, ...(mine.sentences || []), ...taughtSentences]
+      .map((x) => String(x || "")).filter(Boolean);
+    const clozeable = own.filter((h) => sentences.some((s) => s.includes(h)));
+
     /* 这一课这张卷子已经考过的字，后面的题换一个。
-       先出填空 —— 能挖的字受句子限制（「我画了一个圆」整句只有「圆」
+       先定填空 —— 能挖的字受句子限制（「我画了一个圆」整句只有「圆」
        是本课的字），可选的最少，让它先挑；听字音从本课十个字里随便挑，
        让得起。反过来的话这两题常常考到同一个字。 */
     const used = new Set();
-    const c0 = clozeItem(l, pool, mine.sentences, stats, used);
-    if (c0) used.add(c0.answer);
-    const a = recognizeItem(l, pool, stats, used);
-    if (a) { recog.push(a); used.add(a.answer); }
+    const cCh = choose(clozeable, used);
+    if (cCh) used.add(cCh);
+    const rCh = choose(own, used);
+    if (rCh) used.add(rCh);
+
+    const clozeSrc = [...(mine.sentences || []), ...taughtSentences];
+    const c0 = clozeItem(l, pool, clozeSrc, stats, used, cCh || undefined);
+    const a = recognizeItem(l, pool, stats, used, rCh || undefined);
+    if (a) recog.push(a);
     const b = c0 || recognizeItem(l, pool, stats, used);
-    if (b) { cloze.push(b); used.add(b.answer); }
+    if (b) cloze.push(b);
     const c = passageItem(block, l, usedPassages, mine.passages)
       || wordClozeItem(l, lessons, stats)
-      || clozeItem(l, pool, mine.sentences, stats, used);
+      || clozeItem(l, pool, clozeSrc, stats, used);
     if (c) read.push(c);
   });
 
