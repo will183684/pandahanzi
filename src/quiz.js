@@ -1,6 +1,7 @@
 import { shuffled } from "./utils";
 import { soundsAlike } from "./polyphones";
 import { PASSAGES, passageQuestionsFor } from "./quizPassages";
+import { sentencesUpTo } from "./quizSentences";
 
 /* ============================================================
    单元小测 —— 每五课一张卷子，15 道题，做完指出哪一课要回去巩固。
@@ -320,11 +321,16 @@ export function makeQuiz(curriculum, block, bank, stats) {
     return pickWeighted(left, (h) => weightOf(stats, h));
   };
 
-  /* 到这个小测范围为止，学过的所有句子 —— 填空题的句子库 */
+  /* 填空题的句子库：课文那一句 + 内置练习句（quizSentences.js）。
+     只用课文句的话，30 课 300 个字里只有 69 个挖得到，卷子只能在那十几
+     个字上打转；加上练习句之后是 298 个。 */
   const upTo = blockRange(block).to;
-  const taughtSentences = (curriculum.lessons || [])
-    .filter((x) => x.lesson_no <= upTo && x.sentence)
-    .map((x) => x.sentence);
+  const taughtSentences = [
+    ...(curriculum.lessons || [])
+      .filter((x) => x.lesson_no <= upTo && x.sentence)
+      .map((x) => x.sentence),
+    ...sentencesUpTo(upTo),
+  ];
 
   const recog = [], cloze = [], read = [];
   const usedPassages = new Set();
