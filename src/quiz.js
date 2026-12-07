@@ -85,7 +85,8 @@ function pickWeighted(arr, weight) {
 /* 这道题考的是哪个字／词。短文题考的是读懂，不挂在某个字上。 */
 export function focusKeyOf(item) {
   if (!item) return null;
-  if (item.kind === "recognize" || item.kind === "cloze" || item.kind === "wordCloze") {
+  if (item.kind === "recognize" || item.kind === "cloze"
+    || item.kind === "wordCloze" || item.kind === "wordRecognize") {
     return item.answer;
   }
   return null;
@@ -146,10 +147,12 @@ function pickChars(pool, answer, answerPinyin, exclude, n = 3) {
 }
 
 /* avoid：这一课在这张卷子里已经考过的字，别一张卷子里问同一个字两遍。 */
-function recognizeItem(lesson, pool, stats, avoid) {
+function recognizeItem(lesson, pool, stats, avoid, force) {
   const all = lesson.chars || [];
-  const left = avoid ? all.filter((x) => !avoid.has(x.hanzi)) : all;
-  const c = pickWeighted(left.length ? left : all, (x) => weightOf(stats, x.hanzi));
+  /* force：订正模式指定非考这个字不可 */
+  const left = force ? all.filter((x) => x.hanzi === force)
+    : avoid ? all.filter((x) => !avoid.has(x.hanzi)) : all;
+  const c = force ? left[0] : pickWeighted(left.length ? left : all, (x) => weightOf(stats, x.hanzi));
   if (!c) return null;
   const others = pickChars(pool, c.hanzi, c.pinyin);
   if (others.length < 3) return null;
@@ -167,17 +170,20 @@ function recognizeItem(lesson, pool, stats, avoid) {
 
    课程库里每课只有一句话，光靠它重做一遍还是那句。老师在「小测题库」
    里多写几句，这里就多几句可抽（extra）。 */
-function clozeItem(lesson, pool, extra, stats, avoid) {
-  const all = [lesson.sentence, ...(extra || [])]
+function clozeItem(lesson, pool, extra, stats, avoid, force) {
+  const cand = [lesson.sentence, ...(extra || [])]
     .map((x) => String(x || "").trim())
     .filter((x) => x.length >= 3);
+  /* force：只要挖得到这个字的句子 */
+  const all = force ? cand.filter((x) => x.includes(force)) : cand;
   const s = shuffled(all)[0] || "";
   if (!s) return null;
   const own = new Set((lesson.chars || []).map((c) => c.hanzi));
   const spots = [];
   s.split("").forEach((ch, i) => { if (own.has(ch)) spots.push({ i, ch }); });
-  const left = avoid ? spots.filter((x) => !avoid.has(x.ch)) : spots;
-  const spot = pickWeighted(left.length ? left : spots, (x) => weightOf(stats, x.ch));
+  const left = force ? spots.filter((x) => x.ch === force)
+    : avoid ? spots.filter((x) => !avoid.has(x.ch)) : spots;
+  const spot = force ? left[0] : pickWeighted(left.length ? left : spots, (x) => weightOf(stats, x.ch));
   if (!spot) return null;
   const src = (lesson.chars || []).find((c) => c.hanzi === spot.ch);
   /* 句子里已经出现的字不当干扰项：孩子会以为那个字"在句子里见过所以对" */
@@ -220,10 +226,11 @@ function passageItem(block, lesson, used, extraPassages) {
 
 /* 没有手写短文时的替补：句子里挖掉整个词，从四个词里选。
    比挖一个字难一点，也还是在读句子。 */
-function wordClozeItem(lesson, blockLessons, stats) {
+function wordClozeItem(lesson, blockLessons, stats, force) {
   const s = (lesson.sentence || "").trim();
   const words = (lesson.vocab || []).filter((w) => w && w.length >= 2 && s.includes(w));
-  const word = pickWeighted(words, (w) => weightOf(stats, w));
+  const word = force ? (words.includes(force) ? force : null)
+    : pickWeighted(words, (w) => weightOf(stats, w));
   if (!word) return null;
   const pool = [];
   blockLessons.forEach((l) => (l.vocab || []).forEach((w) => {
@@ -237,6 +244,24 @@ function wordClozeItem(lesson, blockLessons, stats) {
     sentence: s,
     blank: s.indexOf(word),
     blankLen: word.length,
+    answer: word,
+    options: shuffled([word, ...others]),
+  };
+}
+
+/* 听词选词。订正里用：有些词课文句子里没有（「爱心」就不在
+   「我看见小兔子」里），挖不了空，那就念出来让他从四个词里挑。 */
+function wordRecognizeItem(lesson, lessons, word) {
+  if (!word || word.length < 2) return null;
+  const pool = [];
+  lessons.forEach((l) => (l.vocab || []).forEach((w) => {
+    if (w && w !== word && w.length === word.length) pool.push(w);
+  }));
+  const others = shuffled(Array.from(new Set(pool))).slice(0, 3);
+  if (others.length < 3) return null;
+  return {
+    kind: "wordRecognize",
+    lessonNo: lesson.lesson_no,
     answer: word,
     options: shuffled([word, ...others]),
   };
@@ -273,6 +298,64 @@ export function makeQuiz(curriculum, block, bank, stats) {
   });
 
   return [...shuffled(recog), ...shuffled(cloze), ...shuffled(read)];
+}
+
+/* ============================================================
+   错题订正 —— 只考这个孩子错过的那些字和词。
+
+   和小测不是一回事：小测按课出题，范围固定；订正不管第几课，
+   专挑记分表里错过的东西，错得越多排越前。做完照样进记分表，
+   所以真记住了就会慢慢从这张单子上消失。
+   ============================================================ */
+export const FIXUP_SIZE = 10;
+
+/* 还该订正的：错过、而且后来还没练回来的。
+   光看「错过没有」不行 —— 那样一个字错过一次就永远挂在订正单上，
+   孩子做对多少遍都下不来，越积越多反而不想点了。用权重判断：
+   高于基准 1 就是还比生字更没把握，练回来了自然掉下去。
+   （错 1 次之后，要再连对 4 次才降到基准以下。） */
+export function weakList(focus) {
+  return Object.entries(focus || {})
+    .filter(([k, v]) => v && (v.w || 0) > 0 && weightOf(focus, k) > 1)
+    .sort((a, b) => weightOf(focus, b[0]) - weightOf(focus, a[0]))
+    .map(([k]) => k);
+}
+
+export function makeFixupQuiz(curriculum, focus, maxLessonNo, bank, size = FIXUP_SIZE) {
+  if (!curriculum) return [];
+  const upTo = maxLessonNo || 0;
+  const lessons = (curriculum.lessons || []).filter((l) => l.lesson_no <= upTo);
+  if (!lessons.length) return [];
+  const pool = taughtChars(curriculum, upTo);
+  const charLesson = new Map();
+  lessons.forEach((l) => (l.chars || []).forEach((c) => {
+    if (!charLesson.has(c.hanzi)) charLesson.set(c.hanzi, l);
+  }));
+
+  const out = [];
+  for (const key of weakList(focus)) {
+    if (out.length >= size) break;
+    if (key.length === 1) {
+      const l = charLesson.get(key);
+      if (!l) continue;                       // 还没学到的字不考
+      const mine = (bank && bank[l.lesson_no]) || {};
+      /* 听字音和句子填空换着来，一样的玩法连做十道太闷 */
+      const first = out.length % 2 === 0
+        ? recognizeItem(l, pool, null, null, key)
+        : clozeItem(l, pool, mine.sentences, null, null, key);
+      const item = first
+        || clozeItem(l, pool, mine.sentences, null, null, key)
+        || recognizeItem(l, pool, null, null, key);
+      if (item) out.push(item);
+    } else {
+      const l = lessons.find((x) => (x.vocab || []).includes(key));
+      /* 句子里有这个词就挖空，没有就念出来让他挑 */
+      const item = l && (wordClozeItem(l, lessons, null, key)
+        || wordRecognizeItem(l, lessons, key));
+      if (item) out.push(item);
+    }
+  }
+  return out;
 }
 
 /* ============================================================

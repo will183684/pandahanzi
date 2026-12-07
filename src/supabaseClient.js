@@ -108,6 +108,32 @@ export async function getQuizResults(classId, name) {
   const v = await kvGet(classId, "quiz:" + name);
   return v && typeof v === "object" ? v : {};
 }
+/* 老师要看全班谁常错哪些字 —— 一次把这个班所有孩子的小测记录捞回来，
+   别一个孩子一次查。返回 {名字: 那条记录}。 */
+export async function getClassQuizResults(classId, names) {
+  const want = (names || []).filter(Boolean);
+  if (!classId || !want.length) return {};
+  const { data, error } = await supabase
+    .from(TABLE).select("key,value")
+    .eq("class_id", classId)
+    .in("key", want.map((n) => "quiz:" + n));
+  if (error) throw error;
+  const out = {};
+  (data || []).forEach((r) => {
+    const name = r.key.slice("quiz:".length);
+    if (r.value && typeof r.value === "object") out[name] = r.value;
+  });
+  return out;
+}
+
+/* 错题订正：不是一张卷子，没有成绩可记，只更新记分表。 */
+export async function saveQuizFocus(classId, name, focusDelta) {
+  if (!focusDelta) return;
+  const all = await getQuizResults(classId, name);
+  all.__focus__ = mergeFocus(all.__focus__, focusDelta);
+  await kvSet(classId, "quiz:" + name, all);
+}
+
 export async function saveQuizResult(classId, name, block, result, focusDelta) {
   const all = await getQuizResults(classId, name);
   all[String(block)] = { ...result, at: new Date().toISOString() };

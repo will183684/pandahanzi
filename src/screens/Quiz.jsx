@@ -4,7 +4,7 @@ import { Card, BigButton, Confetti } from "../components/ui";
 import Panda from "../components/Panda";
 import { playChar, stopAudio } from "../audio";
 import { getSharedAudioByHanzi, getWordAudios, getQuizBank } from "../supabaseClient";
-import { makeQuiz, gradeQuiz, blockLabel, verdictFor, QUIZ_SIZE } from "../quiz";
+import { makeQuiz, makeFixupQuiz, gradeQuiz, blockLabel, verdictFor, QUIZ_SIZE } from "../quiz";
 
 /* ===================================================================
    单元小测 —— 每五课一张 15 题的卷子，做完告诉家长哪一课要回去巩固。
@@ -16,14 +16,17 @@ const SECTION_OF = {
   recognize: { name: "听字音", emoji: "🔊", tip: "听一听是哪个字" },
   cloze: { name: "读句子", emoji: "📝", tip: "句子里缺了一个字，选出来" },
   wordCloze: { name: "读句子", emoji: "📝", tip: "句子里缺了一个词，选出来" },
+  wordRecognize: { name: "听词语", emoji: "🔊", tip: "听一听是哪个词" },
   passage: { name: "读短文", emoji: "📖", tip: "读完小短文，回答问题" },
 };
 
 /* lessonTitleOf(lessonNo) -> "L1 第3课"；reviewIdOf(lessonNo) -> 本班那一课的
    class_lesson id（没上过就是 null，那就不给「去复习」按钮）。 */
 /* focus：孩子的字词记分表 {"字": {r,w}}，出题按它加权 —— 认错过的多考。 */
+/* fixup：错题订正模式 —— 不按课出题，专挑这孩子错过的字词，
+   题目来自 makeFixupQuiz，做完照样进记分表。 */
 export default function Quiz({
-  curriculum, block, studentName, lastResult, focus,
+  curriculum, block, studentName, lastResult, focus, fixup, maxLessonNo,
   lessonTitleOf, reviewIdOf, onReview, onExit, onFinish,
 }) {
   const [phase, setPhase] = useState("intro");     // intro | running | done
@@ -65,7 +68,9 @@ export default function Quiz({
   }, []);
 
   const start = useCallback(() => {
-    const list = makeQuiz(curriculum, block, bankRef.current || {}, focus);
+    const list = fixup
+      ? makeFixupQuiz(curriculum, focus, maxLessonNo, bankRef.current || {})
+      : makeQuiz(curriculum, block, bankRef.current || {}, focus);
     setItems(list);
     setAnswers([]); setIi(0); setPicked(null);
     setPhase("running");
@@ -95,7 +100,7 @@ export default function Quiz({
       })
       .catch(() => setAudioMap({}))
       .finally(() => setAudioReady(true));
-  }, [curriculum, block, focus]);
+  }, [curriculum, block, focus, fixup, maxLessonNo]);
 
   /* 听字音：进到新题自动放一次（只放一次，见 playedRef）。
      短文题把问句念出来 —— 「什么时候」这种词孩子还不认得，
@@ -104,10 +109,10 @@ export default function Quiz({
     if (phase !== "running" || !item) return undefined;
     const key = `${ii}-${item.answer}`;
     if (playedRef.current === key) return undefined;
-    if (item.kind === "recognize") {
+    if (item.kind === "recognize" || item.kind === "wordRecognize") {
       if (!audioReady) return undefined;
       playedRef.current = key;
-      const t = setTimeout(() => playChar(item.answer, audioMap), 300);
+      const t = setTimeout(() => playChar(item.answer, audioMap, { rate: 0.6 }), 300);
       return () => clearTimeout(t);
     }
     if (item.kind === "passage") {
@@ -159,29 +164,34 @@ export default function Quiz({
       <Card>
         <div style={{ textAlign: "center", padding: "8px 4px" }}>
           <Panda sz={96} />
-          <h2 style={{ margin: "12px 0 4px" }}>📝 单元小测 · {blockLabel(block)}</h2>
+          <h2 style={{ margin: "12px 0 4px" }}>
+            {fixup ? "✏️ 错题订正" : `📝 单元小测 · ${blockLabel(block)}`}
+          </h2>
           <p style={{ color: "#8A8276", fontSize: 15, margin: "0 0 14px", lineHeight: 1.7 }}>
-            这五课一起考 {QUIZ_SIZE} 道题，每课 3 道：先听字音选字，再读句子填空，
-            最后读小短文回答问题。做完会告诉你哪一课要回去再练。
+            {fixup
+              ? "这里只考你之前做错过的字和词，错得越多的排越前面。练回来了就会从这儿消失。"
+              : `这五课一起考 ${QUIZ_SIZE} 道题，每课 3 道：先听字音选字，再读句子填空，最后读小短文回答问题。做完会告诉你哪一课要回去再练。`}
           </p>
-          <div style={{
-            textAlign: "left", background: "#FFFBF2", border: `2px solid ${C.gold}55`,
-            borderRadius: 14, padding: "12px 14px", marginBottom: 16, fontSize: 14, color: "#6B6356",
-          }}>
-            <div>🔊 听字音 · 5 题</div>
-            <div style={{ marginTop: 4 }}>📝 读句子 · 5 题</div>
-            <div style={{ marginTop: 4 }}>📖 读短文 · 5 题</div>
-            <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px dashed ${C.gold}66`, color: "#8A8276" }}>
-              🎯 上回认错的字，这回会多考几次；认得牢的少考。
+          {!fixup && (
+            <div style={{
+              textAlign: "left", background: "#FFFBF2", border: `2px solid ${C.gold}55`,
+              borderRadius: 14, padding: "12px 14px", marginBottom: 16, fontSize: 14, color: "#6B6356",
+            }}>
+              <div>🔊 听字音 · 5 题</div>
+              <div style={{ marginTop: 4 }}>📝 读句子 · 5 题</div>
+              <div style={{ marginTop: 4 }}>📖 读短文 · 5 题</div>
+              <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px dashed ${C.gold}66`, color: "#8A8276" }}>
+                🎯 上回认错的字，这回会多考几次；认得牢的少考。
+              </div>
             </div>
-          </div>
-          {lastResult && (
+          )}
+          {!fixup && lastResult && (
             <p style={{ fontSize: 13, color: "#9C9382", marginTop: 0 }}>
               上次做了 {lastResult.correct}/{lastResult.total} 题
             </p>
           )}
           <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
-            <BigButton color={C.bamboo} onClick={start}>开始小测 🚀</BigButton>
+            <BigButton color={C.bamboo} onClick={start}>{fixup ? "开始订正 ✏️" : "开始小测 🚀"}</BigButton>
             <BigButton color={C.bamboo} light onClick={onExit}>回去</BigButton>
           </div>
         </div>
@@ -197,9 +207,10 @@ export default function Quiz({
         <div style={{ textAlign: "center", padding: "8px 4px", position: "relative" }}>
           {allGood && <Confetti count={90} />}
           <div style={{ fontSize: 52 }}>{allGood ? "🎉" : "💪"}</div>
-          <h2 style={{ margin: "6px 0 2px" }}>小测做完了！</h2>
+          <h2 style={{ margin: "6px 0 2px" }}>{fixup ? "订正完了！" : "小测做完了！"}</h2>
           <p style={{ color: "#8A8276", fontSize: 14, marginTop: 0 }}>
-            {studentName} · {blockLabel(block)} · 对了 <b style={{ color: C.bamboo, fontSize: 20 }}>{report.correct}</b> / {report.total} 题
+            {studentName} · {fixup ? "错题订正" : blockLabel(block)} · 对了{" "}
+            <b style={{ color: C.bamboo, fontSize: 20 }}>{report.correct}</b> / {report.total} 题
           </p>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 10, margin: "16px 0" }}>
@@ -303,11 +314,11 @@ export default function Quiz({
 
       {!item && <p style={{ color: "#9C9382" }}>正在出题…</p>}
 
-      {item && item.kind === "recognize" && (
+      {item && (item.kind === "recognize" || item.kind === "wordRecognize") && (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16 }}>
           <p style={{ fontSize: 15, color: "#6B6356", margin: 0 }}>{sec.tip}</p>
           <button
-            onClick={() => playChar(item.answer, audioMap)}
+            onClick={() => playChar(item.answer, audioMap, { rate: 0.6 })}
             aria-label="再听一次"
             style={{
               width: 110, height: 110, borderRadius: "50%", border: "none", cursor: "pointer",

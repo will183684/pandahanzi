@@ -5,11 +5,11 @@ import {
   startClassLesson, updateClassLesson, completeClassLesson, saveClassLessonChars,
   getClassProgress, markProgress, getProfiles, saveProfile, deleteClassLesson,
   saveSharedAudio, getCharSharedAudios, getSharedAudioByHanzi, getWordAudios, saveAssessmentResult,
-  getQuizResults, saveQuizResult,
+  getQuizResults, saveQuizResult, saveQuizFocus,
 } from "./supabaseClient";
 import { C, ACTIVITIES, DEFAULT_AVATAR } from "./theme";
 import { toMeta, progressMap } from "./curriculum";
-import { unlockedBlocks, mergeFocus } from "./quiz";
+import { unlockedBlocks, mergeFocus, weakList } from "./quiz";
 import { preloadAudio } from "./audio";
 import { wordsFor } from "./wordExamples";
 import Panda from "./components/Panda";
@@ -82,6 +82,7 @@ export default function PandaHanziApp() {
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [assessOpen, setAssessOpen] = useState(false);
   const [quizBlock, setQuizBlock] = useState(null);   // 正在做第几张单元小测
+  const [fixupOpen, setFixupOpen] = useState(false);  // 正在做错题订正
   const [quizResults, setQuizResults] = useState({}); // {第几张: 上次成绩}
   const [reviewId, setReviewId] = useState(null);     // 回顾中的 class_lesson id
 
@@ -485,6 +486,15 @@ export default function PandaHanziApp() {
       .catch(() => pushToast("小测成绩没能保存，这份报告仍然有效 ⚠️"));
   }, [activeClassId, studentName, pushToast]);
 
+  /* 订正不是一张卷子，不记成绩，只把对错并进记分表 —— 练会了的
+     自然从订正单上掉下去。 */
+  const finishFixup = useCallback((report) => {
+    if (!activeClassId || !studentName) return;
+    setQuizResults((prev) => ({ ...prev, __focus__: mergeFocus(prev.__focus__, report.focus) }));
+    saveQuizFocus(activeClassId, studentName, report.focus)
+      .catch(() => pushToast("订正记录没能保存 ⚠️"));
+  }, [activeClassId, studentName, pushToast]);
+
   const lessonTitleOf = useCallback((lessonNo) => {
     const cl = classLessonByNo.get(lessonNo);
     if (cl && cl.title) return cl.title;
@@ -695,6 +705,22 @@ export default function PandaHanziApp() {
     );
   }
 
+  if (fixupOpen) {
+    return (
+      <Shell>
+        <Quiz
+          curriculum={curriculum} fixup maxLessonNo={maxLessonNo}
+          studentName={session.name} focus={quizResults.__focus__}
+          lessonTitleOf={lessonTitleOf} reviewIdOf={reviewIdOf}
+          onReview={(id) => { setFixupOpen(false); openReview(id); }}
+          onFinish={finishFixup}
+          onExit={() => setFixupOpen(false)}
+        />
+        <Toast msg={toast} />
+      </Shell>
+    );
+  }
+
   if (quizBlock != null) {
     return (
       <Shell>
@@ -728,6 +754,8 @@ export default function PandaHanziApp() {
             onOpenAssessment={isEnrolled ? null : () => setAssessOpen(true)} onLogout={logout}
             quizBlocks={unlockedBlocks(maxLessonNo)} quizResults={quizResults}
             onOpenQuiz={setQuizBlock}
+            weakCount={weakList(quizResults.__focus__).length}
+            onOpenFixup={() => setFixupOpen(true)}
           />
         )
       ) : (

@@ -9,6 +9,7 @@ import ClassManager from "./ClassManager";
 import CurriculumBrowser from "./CurriculumBrowser";
 import AssessmentAdmin from "./AssessmentAdmin";
 import QuizStudio from "./QuizStudio";
+import WeakChars from "./WeakChars";
 
 /* Shared ghost-button style, also reused by the review banner in App. */
 export const ghostBtn = {
@@ -125,6 +126,8 @@ export default function TeacherArea({
             </Card>
           )}
           <Dashboard roster={roster} progressRows={progressRows} lesson={lesson} profiles={profiles} />
+          {/* 谁总记不住哪些字 —— 就在进度下面，老师看完完成情况顺手就看到 */}
+          <WeakChars activeClassId={activeClassId} roster={roster} profiles={profiles} />
         </>
       )}
       {view === "editor" && !isAdmin && (
