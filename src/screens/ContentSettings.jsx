@@ -129,9 +129,12 @@ export default function ContentSettings({
       mr.start();
       setRecKey(key);
       if (autoStopRef.current) clearTimeout(autoStopRef.current);
+      /* 兜底自动停，防止有人按下去就走开。原来是 3 秒 —— 一个字念下来
+         已经 2 秒多，等于催着老师念完立刻点停，827 段里有 46 段是话还
+         没说完就被切了。放宽到 5 秒，留得出「念完停半秒再按」的余量。 */
       autoStopRef.current = setTimeout(() => {
         try { if (mr.state === "recording") mr.stop(); } catch (e) { /* ignore */ }
-      }, 3000);
+      }, 5000);
     } catch (err) {
       stopTracks();
       setRecKey(null);
