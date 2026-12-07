@@ -196,7 +196,13 @@ function edges(buf) {
   if (head >= tail) return { head: 0, dur: buf.duration };   // 整段都很轻，别乱切
   const h = Math.max(0, head / sr - HEAD_PAD);
   const t = Math.min(buf.duration, tail / sr + TAIL_PAD);
-  return { head: h, dur: Math.max(0.15, t - h) };
+  /* 说话一直到文件末尾（老师还没收音就按了停）：一点都别掐。
+     掐的位置是在解码波形上量的，却用在播放器的时间轴上，而 m4a 的
+     播放器时长比解码波形长约 45ms（AAC 前导静音），按解码位置掐会从
+     结尾多削掉这 45ms。平时有 TAIL_PAD 垫着没事，可这种本来就贴边的
+     录音没有余量，削的就是真的说话声。 */
+  const toEnd = buf.duration - t < 0.15;
+  return { head: h, dur: Math.max(0.15, t - h), toEnd };
 }
 
 /* 把一条录音抓下来、量好头尾。重复调用只做一次。 */
@@ -253,7 +259,7 @@ function clearCut() {
 }
 function armCut(el, clip) {
   clearCut();
-  if (!clip || !clip.dur) return;
+  if (!clip || !clip.dur || clip.toEnd) return;   // 贴边的录音让它自己放完
   const end = clip.head + clip.dur;
   cutFn = () => { if (el.currentTime >= end) { try { el.pause(); } catch (e) { /* ignore */ } clearCut(); } };
   cutEl = el;
@@ -364,7 +370,7 @@ function playCharAwait(ch, audioMap, opts) {
       }
       /* 掐掉尾部空白：念到那儿就算这个字完了，接着念下一个，别干等那一两秒。
          同样要看播放位置 —— 按秒表会在起播没跳成时把字砍断。 */
-      const wait = clip && clip.dur
+      const wait = clip && clip.dur && !clip.toEnd
         ? waitUntil(el, clip.head + clip.dur, 6000)
         : waitFor(el, 6000);
       return wait.then(() => {
