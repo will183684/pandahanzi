@@ -14,7 +14,10 @@ import ListenActivity from "./ListenActivity";
 
    要接入新游戏：在 theme.js 的 ACTIVITIES 里加一条，再在下面加一个分支。
    =================================================================== */
-export default function ActivityHost({ activityIndex, meta, readOnly, done, avatar, onComplete, onBack }) {
+/* onAnswer(字或词, 第一次就做对了吗) —— 日常练习里孩子哪个字没认出来，
+   记进他的字词记分表。以前只有小测会记，可小测一张才考十个字，
+   老师看到的「没有要补的」其实只是「没考到」。 */
+export default function ActivityHost({ activityIndex, meta, readOnly, done, avatar, onComplete, onAnswer, onBack }) {
   const [celebrate, setCelebrate] = useState(false);
   /* 每次「再做一遍」就 +1，用作子组件的 key —— 重新挂载即重新出题 */
   const [round, setRound] = useState(0);
@@ -47,10 +50,10 @@ export default function ActivityHost({ activityIndex, meta, readOnly, done, avat
   /* 重做一遍就打乱卡片顺序 —— 第二遍还按原顺序，孩子很容易靠「第三张是马」
      的位置记忆蒙过去，没真认字。第一遍不打乱：那是老师排的课文顺序。 */
   if (def.key === "flash") inner = <FlashcardActivity meta={meta} onDone={finish} shuffle={done || round > 0} />;
-  else if (def.key === "listen") inner = <ListenActivity meta={meta} onDone={finish} />;
-  else if (def.key === "find") inner = <FindActivity meta={meta} onDone={finish} />;
+  else if (def.key === "listen") inner = <ListenActivity meta={meta} onDone={finish} onAnswer={onAnswer} />;
+  else if (def.key === "find") inner = <FindActivity meta={meta} onDone={finish} onAnswer={onAnswer} />;
   else if (def.key === "trace") inner = <TraceActivity meta={meta} onDone={finish} />;
-  else if (def.key === "word") inner = <BuildWordActivity meta={meta} onDone={finish} />;
+  else if (def.key === "word") inner = <BuildWordActivity meta={meta} onDone={finish} onAnswer={onAnswer} />;
   else if (def.key === "build") inner = <BuildActivity meta={meta} onDone={finish} />;
 
   return (

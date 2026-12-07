@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { C } from "../theme";
 import { shuffled } from "../utils";
 import { BigButton } from "../components/ui";
@@ -9,11 +9,13 @@ import { soundsAlike } from "../polyphones";
    听一听 —— 放字音（老师录音优先，否则 TTS），孩子从四个字里点出来。
    对应马立平的「听音辨字」。
    =================================================================== */
-export default function ListenActivity({ meta, onDone }) {
+export default function ListenActivity({ meta, onDone, onAnswer }) {
   const chars = meta.chars;
   const [idx, setIdx] = useState(0);
   const [shakeCh, setShakeCh] = useState(null);
   const [solved, setSolved] = useState(false);
+  /* 这个字这一轮错过没有 —— 一个字只上报一次，以第一次点对不对为准 */
+  const missedRef = useRef(new Set());
   const [audioOk, setAudioOk] = useState(true);
   const target = chars[idx];
 
@@ -65,16 +67,18 @@ export default function ListenActivity({ meta, onDone }) {
   const onPick = useCallback((ch) => {
     if (solved) return;
     if (ch === target) {
+      if (onAnswer) onAnswer(target, !missedRef.current.has(target));
       setSolved(true);
       setTimeout(() => {
         if (idx + 1 >= chars.length) onDone();
         else { setIdx((i) => i + 1); setSolved(false); }
       }, 650);
     } else {
+      missedRef.current.add(target);
       setShakeCh(ch);
       setTimeout(() => setShakeCh(null), 450);
     }
-  }, [solved, target, idx, chars.length, onDone]);
+  }, [solved, target, idx, chars.length, onDone, onAnswer]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 18 }}>

@@ -9,7 +9,7 @@ import { playChar, playSequence, stopAudio } from "../audio";
    wired into ACTIVITIES. Uses the "vocab" field. Tap tiles into slots
    to spell each word.
    =================================================================== */
-export default function BuildWordActivity({ meta, onDone }) {
+export default function BuildWordActivity({ meta, onDone, onAnswer }) {
   const words = useMemo(() => (meta.vocab || []).filter((w) => w && w.length), [meta.vocab]);
   const [wi, setWi] = useState(0);
   const word = words[wi] || "";
@@ -36,6 +36,12 @@ export default function BuildWordActivity({ meta, onDone }) {
   const [tiles, setTiles] = useState([]);
   const [slots, setSlots] = useState([]);
   const [shake, setShake] = useState(false);
+  /* 这个词这一轮拼错过没有 —— 一个词只上报一次。
+     reportedRef 另记「已经报过了」：下面那句上报写在 setTiles 的 updater
+     里（要读当前的牌才判得出对错），updater 是可能被 React 多跑一遍的，
+     上报可不能跟着跑两遍。 */
+  const missedRef = useRef(new Set());
+  const reportedRef = useRef(new Set());
   const [okFlash, setOkFlash] = useState(false);
 
   const buildTiles = useCallback(() => {
@@ -56,6 +62,11 @@ export default function BuildWordActivity({ meta, onDone }) {
         return tl && tl.ch === targetChars[i];
       });
       if (ok) {
+        const w = targetChars.join("");
+        if (onAnswer && !reportedRef.current.has(w)) {
+          reportedRef.current.add(w);
+          onAnswer(w, !missedRef.current.has(w));
+        }
         setOkFlash(true);
         /* 只念刚点的那个字，不再回头把整个词念一遍。
            孩子点的是「羊」，紧接着又冒出「小」会打断他 —— 想再听整个词
@@ -69,12 +80,13 @@ export default function BuildWordActivity({ meta, onDone }) {
           else setWi((p) => p + 1);
         });
       } else {
+        missedRef.current.add(targetChars.join(""));
         setShake(true);
         setTimeout(buildTiles, 700);
       }
       return cur;
     });
-  }, [targetChars, wi, words.length, onDone, buildTiles, meta.audioMap]);
+  }, [targetChars, wi, words.length, onDone, buildTiles, meta.audioMap, onAnswer]);
 
   /* 换到下一个词时先念一遍，孩子知道自己在拼什么。
      用老师录的单字连起来念，缺哪个字才用机器音补。

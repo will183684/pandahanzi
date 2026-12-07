@@ -488,6 +488,25 @@ export default function PandaHanziApp() {
 
   /* 订正不是一张卷子，不记成绩，只把对错并进记分表 —— 练会了的
      自然从订正单上掉下去。 */
+  /* 日常练习里的对错：攒在手里，离开活动时一次性写库。
+     孩子一节课点几十下，不能每点一下打一次数据库。 */
+  const dailyRef = useRef({});
+  const noteAnswer = useCallback((key, right) => {
+    if (!key) return;
+    const m = dailyRef.current;
+    const e = m[key] || (m[key] = { r: 0, w: 0 });
+    if (right) e.r += 1; else e.w += 1;
+  }, []);
+
+  const flushDaily = useCallback(() => {
+    const delta = dailyRef.current;
+    dailyRef.current = {};
+    if (!Object.keys(delta).length) return;
+    if (!activeClassId || !studentName) return;
+    setQuizResults((prev) => ({ ...prev, __focus__: mergeFocus(prev.__focus__, delta) }));
+    saveQuizFocus(activeClassId, studentName, delta).catch(() => { /* 练习本身已经记下了，这个丢了不提示孩子 */ });
+  }, [activeClassId, studentName]);
+
   const finishFixup = useCallback((report) => {
     if (!activeClassId || !studentName) return;
     setQuizResults((prev) => ({ ...prev, __focus__: mergeFocus(prev.__focus__, report.focus) }));
@@ -763,7 +782,8 @@ export default function PandaHanziApp() {
           /* 学生自己重做旧课也计入那节课，所以这里不是只读 */
           activityIndex={activeActivity} meta={viewMeta} readOnly={false}
           done={!!viewProgress[activeActivity]} avatar={myAvatar}
-          onComplete={markComplete} onBack={() => setActiveActivity(null)}
+          onComplete={markComplete} onAnswer={noteAnswer}
+          onBack={() => { flushDaily(); setActiveActivity(null); }}
         />
       )}
       {archive}

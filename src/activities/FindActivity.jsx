@@ -33,11 +33,13 @@ function scatter(count, w, h, size) {
   return pts;
 }
 
-export default function FindActivity({ meta, onDone }) {
+export default function FindActivity({ meta, onDone, onAnswer }) {
   const targets = meta.chars;
   const [targetIdx, setTargetIdx] = useState(0);
   const [bubbles, setBubbles] = useState([]);
   const [shakeId, setShakeId] = useState(null);
+  /* 这个字这一轮抓错过没有 —— 一个字只上报一次 */
+  const missedRef = useRef(new Set());
   /* 撒点要按真实像素算才能保证不重叠，所以得先量出板子多宽 */
   const boardRef = useRef(null);
   const [boardW, setBoardW] = useState(0);
@@ -88,6 +90,7 @@ export default function FindActivity({ meta, onDone }) {
        气泡里混着别的课的干扰字，那些字本课没有录音，会退回机器音。 */
     playChar(b.ch, meta.audioMap);
     if (b.ch === current) {
+      if (onAnswer) onAnswer(current, !missedRef.current.has(current));
       setBubbles((list) => list.map((x) => (x.id === b.id ? { ...x, gone: true } : x)));
       // onDone 会改父组件的 state，不能放进 setTargetIdx 的 updater 里
       // （React 会在 render 阶段跑 updater，导致「在渲染别的组件时更新组件」警告）
@@ -96,10 +99,11 @@ export default function FindActivity({ meta, onDone }) {
         else setTargetIdx((t) => t + 1);
       }, 350);
     } else {
+      missedRef.current.add(current);
       setShakeId(b.id);
       setTimeout(() => setShakeId(null), 450);
     }
-  }, [current, targetIdx, targets.length, onDone, meta.audioMap]);
+  }, [current, targetIdx, targets.length, onDone, meta.audioMap, onAnswer]);
 
   useEffect(() => stopAudio, []);
 
