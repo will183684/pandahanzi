@@ -2,9 +2,9 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { C } from "../theme";
 import { Card, BigButton, Confetti } from "../components/ui";
 import Panda from "../components/Panda";
-import { playChar, stopAudio } from "../audio";
+import { playChar, preloadAudio, stopAudio } from "../audio";
 import { getSharedAudioByHanzi, getWordAudios, getQuizBank } from "../supabaseClient";
-import { makeQuiz, makeFixupQuiz, gradeQuiz, blockLabel, verdictFor, QUIZ_SIZE } from "../quiz";
+import { makeQuiz, makeFixupQuiz, gradeQuiz, blockLabel, blockRange, weakList, verdictFor, QUIZ_SIZE } from "../quiz";
 
 /* ===================================================================
    单元小测 —— 每五课一张 15 题的卷子，做完告诉家长哪一课要回去巩固。
@@ -35,8 +35,12 @@ export default function Quiz({
   const [answers, setAnswers] = useState([]);
   const [picked, setPicked] = useState(null);
   const [audioMap, setAudioMap] = useState({});
+  /* start() 里要读当前这份表决定还等不等，用 ref 拿，别在 setState 里做副作用 */
+  const audioMapRef = useRef({});
   const [audioReady, setAudioReady] = useState(false);
   const playedRef = useRef(null);
+
+  useEffect(() => { audioMapRef.current = audioMap; }, [audioMap]);
 
   const item = items[ii];
   const report = useMemo(
@@ -58,6 +62,36 @@ export default function Quiz({
 
   /* 老师自己加的句子和短文。进这一屏就先取，等孩子看完说明点「开始」，
      一般已经到了；没到就等它（出题要用），所以 start 里不直接用 state。 */
+  /* 孩子还在看说明、还没点「开始」，这几秒正好拿来把这几课的单字录音
+     抓回来、解好码。等他点开始，第一题的字音已经在本地，不用等网络 ——
+     老师反映「听字音要等一下才有声音」，大头就在这儿。 */
+  const preChars = useMemo(() => {
+    if (!curriculum) return [];
+    if (fixup) return weakList(focus).filter((k) => k.length === 1);
+    if (!block) return [];
+    const { from, to } = blockRange(block);
+    return (curriculum.lessons || [])
+      .filter((l) => l.lesson_no >= from && l.lesson_no <= to)
+      .flatMap((l) => (l.chars || []).map((c) => c.hanzi));
+  }, [curriculum, block, fixup, focus]);
+
+  useEffect(() => {
+    if (!preChars.length) return undefined;
+    let alive = true;
+    getSharedAudioByHanzi(preChars)
+      .then((m) => {
+        if (!alive) return;
+        const out = {};
+        m.forEach((v, h) => { if (v && v.audio_url) out[h] = v.audio_url; });
+        /* 先把地址存下，再把音频本身下到本地（preloadAudio 会解码缓存，
+           不然第一次点每个字还要跑一趟网络） */
+        setAudioMap((prev) => ({ ...out, ...prev }));
+        preloadAudio(out, Object.keys(out));
+      })
+      .catch(() => { /* 预热失败不影响用，开始时还会再取一次 */ });
+    return () => { alive = false; };
+  }, [preChars]);
+
   const bankRef = useRef(null);
   useEffect(() => {
     let alive = true;
@@ -78,8 +112,10 @@ export default function Quiz({
        App 已经把新的记分表推下来了，下一张就按新的出。 */
     /* 听字音那几题要用老师的录音。先一次性捞回来，捞到之前不自动放音 ——
        不然机器音先念一遍、录音到了再念一遍，孩子听见同一个字说两次。 */
-    setAudioReady(false);
     const want = list.filter((i) => i.kind === "recognize").map((i) => i.answer);
+    /* 进屏时的预热要是已经把「听字音」要考的字都抓到了，就别再等这次查询
+       —— 地址都在手里了，还卡着不出声纯属干等一个网络往返。 */
+    setAudioReady(want.length > 0 && want.every((h) => audioMapRef.current[h]));
     /* 短文的问句、多字的正确答案：老师在「🎤 小测录音」里录过就放真人声，
        没录过 playChar 会自动退回机器音。单字和整句整词放在同一张表里
        —— 键不会撞（一个是单字，一个是整句），下面播放时不用分两套。 */
@@ -92,18 +128,26 @@ export default function Quiz({
         else want.push(o);
       });
     });
-    Promise.all([
-      getSharedAudioByHanzi(want).catch(() => new Map()),
-      getWordAudios(wantText).catch(() => new Map()),
-    ])
-      .then(([m, wm]) => {
+    /* 两份分开等：第一题是「听字音」，只要单字到了就能开念。
+       整句整词（短文问句、多字选项）后面才用得上，慢一点没关系 ——
+       以前是 Promise.all 一起等，字音被整句整词拖着。 */
+    getSharedAudioByHanzi(want)
+      .then((m) => {
         const out = {};
         m.forEach((v, h) => { if (v && v.audio_url) out[h] = v.audio_url; });
-        wm.forEach((v, t) => { if (v && v.audio_url) out[t] = v.audio_url; });
-        setAudioMap(out);
+        setAudioMap((prev) => ({ ...prev, ...out }));
+        preloadAudio(out, Object.keys(out));
       })
-      .catch(() => setAudioMap({}))
+      .catch(() => { /* 取不到就退回机器音 */ })
       .finally(() => setAudioReady(true));
+
+    getWordAudios(wantText)
+      .then((wm) => {
+        const out = {};
+        wm.forEach((v, t) => { if (v && v.audio_url) out[t] = v.audio_url; });
+        setAudioMap((prev) => ({ ...prev, ...out }));
+      })
+      .catch(() => { /* 同上 */ });
   }, [curriculum, block, focus, fixup, maxLessonNo]);
 
   /* 听字音：进到新题自动放一次（只放一次，见 playedRef）。
@@ -116,13 +160,13 @@ export default function Quiz({
     if (item.kind === "recognize" || item.kind === "wordRecognize") {
       if (!audioReady) return undefined;
       playedRef.current = key;
-      const t = setTimeout(() => playChar(item.answer, audioMap, { rate: 0.6 }), 300);
+      const t = setTimeout(() => playChar(item.answer, audioMap, { rate: 0.6 }), 120);
       return () => clearTimeout(t);
     }
     if (item.kind === "passage") {
       playedRef.current = key;
       /* playChar 会先找老师的录音，没有才用机器音 —— 问句也一样 */
-      const t = setTimeout(() => playChar(item.question, audioMap, { rate: 0.75 }), 500);
+      const t = setTimeout(() => playChar(item.question, audioMap, { rate: 0.75 }), 300);
       return () => clearTimeout(t);
     }
     return undefined;
