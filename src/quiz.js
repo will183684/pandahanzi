@@ -435,6 +435,7 @@ export function makeFixupQuiz(curriculum, focus, maxLessonNo, bank, size = FIXUP
    录过就自动生效，小测这边一直在用。这里只列机器音念的那些：
      question  短文的问句（每次出现都会念一遍给孩子听）
      answer    多字的正确答案（答错时念出来）
+     option    其余多字选项 —— 孩子点选项上的小喇叭就会念
 
    还没写手写短文的单元（第31课往后）退回「词语填空」，那几个词也会
    被念到，所以也列进来。
@@ -462,9 +463,12 @@ export function spokenTextsOf(curriculum, block, bank) {
     qs.forEach(({ q, source }) => {
       add(q.q, "question", l.lesson_no, source);
       add(q.a, "answer", l.lesson_no, source);
+      /* 选项也能点着听了，所以每一个都要录，不只是正确答案 */
+      (q.opts || []).forEach((o) => add(o, "option", l.lesson_no, source));
     });
     /* 这一课没有短文题 → 小测会退回词语填空，那些词也要念 */
-    if (!qs.length) (l.vocab || []).forEach((w) => add(w, "answer", l.lesson_no, "builtin"));
+    /* 词语填空的选项也是词（同长度的其他词），一并列上 */
+    (l.vocab || []).forEach((w) => add(w, qs.length ? "option" : "answer", l.lesson_no, "builtin"));
   });
   return Array.from(out.values()).sort((a, b) => a.lessonNo - b.lessonNo);
 }

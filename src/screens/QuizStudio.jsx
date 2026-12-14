@@ -188,6 +188,7 @@ export default function QuizStudio({ curriculum, session, maxLessonNo, pushToast
         </h3>
         <p style={{ color: "#8A8276", fontSize: 14, lineHeight: 1.7, marginTop: 0 }}>
           下面这些默认是机器音。录一条就换成你的声音，<b>全站共用</b>，别的班也听得到。
+          孩子在小测里点选项上的小喇叭，听到的就是这些。
         </p>
         {/* 老师从「课程编辑」过来会找保存按钮（那边确实要点保存），
             找不到就不敢信，一条反复录。这里把话说死。 */}
@@ -229,7 +230,7 @@ export default function QuizStudio({ curriculum, session, maxLessonNo, pushToast
                 <span style={{ flex: "1 1 180px", minWidth: 0 }}>
                   <b style={{ fontSize: 16 }}>{t.text}</b>
                   <span style={{ display: "block", fontSize: 12, color: "#9C9382" }}>
-                    第{t.lessonNo}课 · {t.kind === "question" ? "短文的问句" : "正确答案（答错时念）"}
+                    第{t.lessonNo}课 · {t.kind === "question" ? "短文的问句" : t.kind === "answer" ? "正确答案（答错时念）" : "选项（孩子点喇叭听）"}
                     {t.source === "teacher" ? " · ✏️ 你加的" : ""}
                     {"　"}
                     <span style={{ color: url ? C.bamboo : "#B9AF9D", fontWeight: 700 }}>

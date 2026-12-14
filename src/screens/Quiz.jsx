@@ -83,10 +83,14 @@ export default function Quiz({
     /* 短文的问句、多字的正确答案：老师在「🎤 小测录音」里录过就放真人声，
        没录过 playChar 会自动退回机器音。单字和整句整词放在同一张表里
        —— 键不会撞（一个是单字，一个是整句），下面播放时不用分两套。 */
+    /* 选项现在都能点着听，所以每个多字选项都要录音；单字选项走单字录音。 */
     const wantText = [];
     list.forEach((i) => {
       if (i.kind === "passage") wantText.push(i.question);
-      if (String(i.answer).length > 1) wantText.push(i.answer);
+      (i.options || []).forEach((o) => {
+        if (String(o).length > 1) wantText.push(o);
+        else want.push(o);
+      });
     });
     Promise.all([
       getSharedAudioByHanzi(want).catch(() => new Map()),
@@ -131,6 +135,11 @@ export default function Quiz({
      是哪个，这道题白错。念一遍是因为认字的孩子未必看得出绿框是什么意思。 */
   const RIGHT_HOLD = 750;
   const WRONG_HOLD = 1800;
+
+  /* 点选项上的小喇叭：有老师的录音就放录音，没有就先用机器音顶着。 */
+  const hear = useCallback((text) => {
+    playChar(text, audioMap, { rate: String(text).length > 1 ? 0.6 : 0.75 });
+  }, [audioMap]);
 
   const choose = (opt) => {
     if (picked != null) return;
@@ -326,7 +335,7 @@ export default function Quiz({
               boxShadow: "0 6px 0 rgba(0,0,0,0.12)", fontSize: 50,
             }}
           >🔊</button>
-          <Options item={item} picked={picked} onPick={choose} />
+          <Options item={item} picked={picked} onPick={choose} onHear={hear} />
         </div>
       )}
 
@@ -346,7 +355,7 @@ export default function Quiz({
               );
             })}
           </div>
-          <Options item={item} picked={picked} onPick={choose} />
+          <Options item={item} picked={picked} onPick={choose} onHear={hear} />
         </div>
       )}
 
@@ -375,16 +384,21 @@ export default function Quiz({
               }}
             >🔊</button>
           </div>
-          <Options item={item} picked={picked} onPick={choose} wide />
+          <Options item={item} picked={picked} onPick={choose} onHear={hear} wide />
         </div>
       )}
     </Card>
   );
 }
 
-function Options({ item, picked, onPick, wide }) {
+function Options({ item, picked, onPick, onHear, wide }) {
   /* 短文题的选项是词，字数多，排一列才放得下；单字题两列两行。 */
   const long = wide || item.options.some((o) => String(o).length > 2);
+  /* 选项上的小喇叭：读句子、读短文这三类可以随时点来听，帮还不太会认字的
+     孩子参与。但「听字音」「听词语」不给 —— 那两类题目本身就是声音，
+     挨个点一遍就听出答案了，等于白考。那两类只在答完之后能点。 */
+  const hearable = !!onHear
+    && (picked != null || (item.kind !== "recognize" && item.kind !== "wordRecognize"));
   return (
     <div style={{
       display: "grid", gridTemplateColumns: long ? "1fr" : "1fr 1fr",
@@ -421,6 +435,20 @@ function Options({ item, picked, onPick, wide }) {
                 width: 28, height: 28, borderRadius: "50%", background: C.bamboo,
                 color: "#fff", fontSize: 16, lineHeight: "28px", fontWeight: 900,
               }}>✓</span>
+            )}
+            {hearable && (
+              /* 放在角上、自己吞掉点击 —— 孩子想听就点喇叭，想选就点字，
+                 不会因为点了喇叭就把答案交出去。 */
+              <span
+                role="button"
+                aria-label={`听「${opt}」`}
+                onClick={(ev) => { ev.stopPropagation(); onHear(opt); }}
+                style={{
+                  position: "absolute", bottom: 2, right: 4,
+                  minWidth: 34, height: 34, lineHeight: "34px", textAlign: "center",
+                  fontSize: 17, cursor: "pointer", opacity: 0.75,
+                }}
+              >🔊</span>
             )}
           </button>
         );
